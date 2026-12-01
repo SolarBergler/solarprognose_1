@@ -7,8 +7,13 @@ import os
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from hashlib import sha256
 from pathlib import Path
+from socket import EAI_AGAIN, gaierror
+from ssl import SSLEOFError
+from time import sleep
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import urlopen
 from zoneinfo import ZoneInfo
@@ -27,6 +32,9 @@ API_MODELS = {'icon': 'dwd_icon_d2_native', 'ifs': 'ecmwf_ifs'}
 FIELDS = ('shortwave_radiation', 'diffuse_radiation', 'direct_normal_irradiance', 'temperature_2m')
 HOURLY_FIELDS = (*FIELDS, 'cloud_cover')
 SLOTS = {'0 6 * * *': '06', '0 18 * * *': '18'}
+BEST_MATCH_TIMEOUTS = (18, 22, 26)
+BEST_MATCH_RETRY_DELAYS = (2, 5)
+RETRYABLE_HTTP = {408, 429, 500, 502, 503, 504}
 
 
 def day_bounds(day):
@@ -71,6 +79,51 @@ def save_json(path, document):
     temporary.replace(path)
 
 
+def retry_delay(error, backoff):
+    if isinstance(error, HTTPError):
+        if error.code not in RETRYABLE_HTTP:
+            return None
+        retry_after = error.headers.get('Retry-After') if error.headers else None
+        if retry_after:
+            try:
+                seconds = int(retry_after)
+            except ValueError:
+                try:
+                    seconds = (parsedate_to_datetime(retry_after) - datetime.now(timezone.utc)).total_seconds()
+                except (TypeError, ValueError, OverflowError):
+                    return None
+            # A longer server-mandated pause belongs outside this forecast capture.
+            if seconds > 10:
+                return None
+            return max(backoff, seconds)
+        return backoff
+    cause = error.reason if isinstance(error, URLError) else error
+    if isinstance(cause, (TimeoutError, ConnectionError, SSLEOFError)):
+        return backoff
+    if isinstance(cause, gaierror) and cause.errno == EAI_AGAIN:
+        return backoff
+    return None
+
+
+def read_model_response(url, model):
+    timeouts = BEST_MATCH_TIMEOUTS if model == 'best-match' else (18,)
+    for attempt, timeout in enumerate(timeouts, 1):
+        try:
+            with urlopen(url, timeout=timeout) as response:
+                return response.read(300_001)
+        except OSError as error:
+            if attempt == len(timeouts):
+                raise
+            delay = retry_delay(error, BEST_MATCH_RETRY_DELAYS[attempt - 1])
+            if delay is None:
+                raise
+            if isinstance(error, HTTPError):
+                error.close()
+            print(f'Open-Meteo Best Match: Versuch {attempt}/{len(timeouts)} fehlgeschlagen '
+                  f'({error}). Neuer Abruf in {delay:g} s.', flush=True)
+            sleep(delay)
+
+
 def download_model(model, slot, capture_day, location):
     params = {
         'latitude': location['latitude'], 'longitude': location['longitude'],
@@ -85,8 +138,7 @@ def download_model(model, slot, capture_day, location):
         params.update(models=API_MODELS[model], run=issued.strftime('%Y-%m-%dT%H:%M'),
                       forecast_hours=48, forecast_minutely_15=192)
         url = 'https://single-runs-api.open-meteo.com/v1/forecast?' + urlencode(params)
-    with urlopen(url, timeout=18) as response:
-        raw = response.read(300_001)
+    raw = read_model_response(url, model)
     if len(raw) > 300_000:
         raise ValueError('API-Antwort zu groß')
     doc = {

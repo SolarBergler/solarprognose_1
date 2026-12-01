@@ -1,10 +1,12 @@
 from datetime import datetime, time, timedelta, timezone
+from io import BytesIO
 import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'scripts'))
 import archiviere_wettervergleich as archive
@@ -35,6 +37,53 @@ class WeatherComparisonTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             archive.forecast_window('18', self.now.replace(hour=20))
         self.assertIsNone(archive.forecast_window('18', self.now.replace(month=12, day=13)))
+
+    def test_best_match_retries_tls_timeout_with_same_url_and_valid_weather(self):
+        weather = self.weather(130)
+        location = {'latitude': 47.7, 'longitude': 11.88}
+        payload = json.dumps(weather).encode()
+        with (patch.object(archive, 'urlopen', side_effect=[
+                URLError(TimeoutError('TLS handshake timed out')), BytesIO(payload)]) as fetch,
+              patch.object(archive, 'sleep') as sleep):
+            result = archive.download_model('best-match', '06', self.day, location)
+
+        self.assertEqual(fetch.call_count, 2)
+        urls = [call.args[0] for call in fetch.call_args_list]
+        self.assertEqual(urls, [result['sourceUrl']] * 2)
+        self.assertTrue(urls[0].startswith('https://api.open-meteo.com/v1/forecast?'))
+        self.assertIsNone(result['issuedAtUtc'])
+        self.assertEqual(archive.weather_for_day(result['weather'], self.day, True), weather)
+        self.assertEqual([call.kwargs['timeout'] for call in fetch.call_args_list], [18, 22])
+        sleep.assert_called_once_with(2)
+
+    def test_best_match_retries_are_bounded_and_do_not_retry_other_models(self):
+        location = {'latitude': 47.7, 'longitude': 11.88}
+        error = URLError(TimeoutError('TLS handshake timed out'))
+        for model, attempts in [('best-match', 3), ('icon', 1)]:
+            with self.subTest(model=model):
+                with (patch.object(archive, 'urlopen', side_effect=error) as fetch,
+                      patch.object(archive, 'sleep') as sleep):
+                    with self.assertRaises(URLError):
+                        archive.download_model(model, '06', self.day, location)
+                self.assertEqual(fetch.call_count, attempts)
+                self.assertEqual(sleep.call_count, attempts - 1)
+
+    def test_best_match_honors_short_retry_after_and_preserves_permanent_errors(self):
+        location = {'latitude': 47.7, 'longitude': 11.88}
+        for status, retry_after, attempts in [(503, '6', 2), (429, '300', 1), (400, None, 1)]:
+            with self.subTest(status=status):
+                headers = {'Retry-After': retry_after} if retry_after else {}
+                error = HTTPError('https://api.open-meteo.com', status, 'test', headers, None)
+                with (patch.object(archive, 'urlopen', side_effect=[error, BytesIO(b'{}')]) as fetch,
+                      patch.object(archive, 'sleep') as sleep):
+                    if attempts > 1:
+                        archive.download_model('best-match', '06', self.day, location)
+                        sleep.assert_called_once_with(6)
+                    else:
+                        with self.assertRaises(HTTPError):
+                            archive.download_model('best-match', '06', self.day, location)
+                        sleep.assert_not_called()
+                self.assertEqual(fetch.call_count, attempts)
 
     def test_daylight_missing_hour_is_rejected(self):
         data = self.weather(100)
