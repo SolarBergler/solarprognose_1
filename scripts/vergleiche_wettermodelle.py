@@ -3,12 +3,12 @@
 import argparse
 import json
 import math
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from itertools import combinations
 from pathlib import Path
 from statistics import mean, median
 
-from archiviere_wettervergleich import DATA, FIRST_DAY, LAST_DAY, LOCAL, MODELS, forecast_window, parse_timestamp
+from archiviere_wettervergleich import DATA, FIRST_DAY, LOCAL, MODELS, forecast_window, parse_timestamp
 
 IDS = tuple(MODELS)
 MIXES = {
@@ -20,8 +20,13 @@ MIXES = {
 
 def score(rows, key):
     errors = [row['forecasts'][key] - row['actualKWh'] for row in rows]
+    if not errors:
+        return None
+    actual = sum(row['actualKWh'] for row in rows)
     return {'days': len(errors), 'MAE': mean(map(abs, errors)),
-            'RMSE': math.sqrt(mean(e * e for e in errors)), 'bias': mean(errors)} if errors else None
+            'RMSE': math.sqrt(mean(e * e for e in errors)), 'bias': mean(errors),
+            'WAPE': 100 * sum(map(abs, errors)) / actual if actual else None,
+            'cumulativeErrorKWh': sum(errors)}
 
 
 def predicted_regime(indicators):
@@ -66,7 +71,9 @@ def snow_check(days):
     return outcomes
 
 
-def summarize(ledger, archive=DATA):
+def summarize(ledger, archive=DATA, through=None):
+    # Only completed local target days; no calendar cutoff.
+    through = through or (datetime.now(LOCAL).date() - timedelta(days=1))
     actuals = {row['day']: row for row in ledger['dailyEnergy']}
     conditions = ledger.get('plantObservations', [])
     snow_days = {row['day'] for row in conditions if row.get('condition') == 'snow_on_modules'}
@@ -74,7 +81,7 @@ def summarize(ledger, archive=DATA):
     output = {}
     for slot in ('06', '18'):
         days = []
-        for offset in range((LAST_DAY - FIRST_DAY).days + 1):
+        for offset in range((through - FIRST_DAY).days + 1):
             day = FIRST_DAY + timedelta(days=offset)
             record = read_archive(day, slot, archive)
             actual = actuals.get(day.isoformat(), {})
@@ -96,7 +103,13 @@ def summarize(ledger, archive=DATA):
                         row['indicators'][key] = model['indicators']
             days.append(row)
         matched = [d for d in days if d['actualKWh'] is not None]
-        common = [d for d in matched if d['snowObserved'] is not True and all(key in d['forecasts'] for key in IDS)]
+        comparable = [d for d in matched if d['snowObserved'] is False
+                      and d['actualStatus'] in ('reported', 'final', 'final_reported_value',
+                          'historical_reported_value', 'historical_reported_value_not_final',
+                          'historical_reported_rechecked_not_declared_final')
+                      and type(d['actualKWh']) in (int, float)
+                      and math.isfinite(d['actualKWh']) and d['actualKWh'] >= 0]
+        common = [d for d in comparable if all(key in d['forecasts'] for key in IDS)]
         for row in common:
             row['predictedRegime'] = predicted_regime(row['indicators'])
             row['forecasts'].update({
@@ -107,7 +120,7 @@ def summarize(ledger, archive=DATA):
             actual_kwh = row['actualKWh']
             errors = {key: abs(value - actual_kwh) for key, value in row['forecasts'].items()}
             available_models = [key for key in IDS if key in errors]
-            if available_models and row['snowObserved'] is not True:
+            if available_models and row in comparable:
                 smallest = min(errors[key] for key in available_models)
                 row['nearestSingleModels'] = [
                     key for key in available_models if math.isclose(errors[key], smallest, abs_tol=1e-9)
@@ -119,7 +132,7 @@ def summarize(ledger, archive=DATA):
         }
         groups = {'all': common, **regimes,
                   'firstTwoWeeks': [d for d in common if d['day'] < (FIRST_DAY + timedelta(days=14)).isoformat()],
-                  'lastWeek': [d for d in common if d['day'] >= (FIRST_DAY + timedelta(days=14)).isoformat()]}
+                  'sinceFirstTwoWeeks': [d for d in common if d['day'] >= (FIRST_DAY + timedelta(days=14)).isoformat()]}
         keys = (*IDS, *MIXES)
         output[slot] = {
             'targetDays': len(days), 'actualDays': len(matched),
@@ -136,9 +149,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('solar_edge_ledger', type=Path)
     parser.add_argument('--archive', type=Path, default=DATA)
+    parser.add_argument('--through', type=date.fromisoformat, help='Letzter abgeschlossener Zieltag (ISO-Datum)')
     args = parser.parse_args()
     ledger = json.loads(args.solar_edge_ledger.read_bytes())
-    print(json.dumps(summarize(ledger, args.archive), ensure_ascii=False, indent=2, allow_nan=False))
+    print(json.dumps(summarize(ledger, args.archive, args.through), ensure_ascii=False, indent=2, allow_nan=False))
 
 
 if __name__ == '__main__':

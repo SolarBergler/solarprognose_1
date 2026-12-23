@@ -1,6 +1,6 @@
 # Solarprognose
 
-## Wettermodellvergleich vom 23.11. bis 13.12.2026 (V12.9.14)
+## Dauerhafter Wettermodellvergleich (ab 23.11.2026; Wiederaufnahme 24.12.2026)
 
 Der vorhandene Archivlauf berechnet DWD MOSMIX-L, DWD ICON-D2 Native,
 ECMWF IFS HRES und Open-Meteo Best Match für dieselbe Anlage.
@@ -17,7 +17,7 @@ Wettermodell“. Die Dateien liegen unter
 `prognosen/YYYY-MM-DD/wettervergleich-{06,18}.json`, wobei das Verzeichnis
 den Erfassungstag bezeichnet. Für die Auswertung vergleicht
 `python scripts/vergleiche_wettermodelle.py <SolarEdge-Ertragsdatei>`
-MAE, RMSE und mittleren Vorzeichenfehler gegen den SolarEdge-Istwert.
+MAE, RMSE, WAPE (%), kumulierten Fehler und mittleren Vorzeichenfehler gegen den SolarEdge-Istwert. Standardmäßig endet die Auswertung am letzten abgeschlossenen lokalen Kalendertag; `--through YYYY-MM-DD` erlaubt einen expliziten Stichtag. Originale bleiben unverändert; die geplante Unterbrechung vom 14.–23.12.2026 ist eine Datenlücke, kein nachträglich rekonstruierbarer Originalstand.
 Die vier Einzelmodelle und ihre gleich gewichteten Zweier-, Dreier- und
 Vierermischungen werden je Vorhersagezeitpunkt an denselben Tagen ausgewertet.
 Die im Skript gebildeten Wettergruppen beruhen auf den Medianen der vier
@@ -36,7 +36,7 @@ Die Schwellwerte sind Startannahmen für den Vergleich mit Nutzerbeobachtungen.
 
 Die vier PV-Kurven rechnen weiterhin mit ihrer jeweiligen Wetterquelle.
 Tage mit gemeldetem Schnee bleiben mit Erträgen im Tagesprotokoll. Die
-Rangliste der Wetterquellen verwendet die übrigen Tage. Schneeprognosen werden
+Rangliste der Wetterquellen verwendet nur ausdrücklich schneefreie Tage mit nicht-provisorischen Istwerten und allen vier Prognosen; unbekannte Tage bleiben separat. Schneeprognosen werden
 je Abrufzeit anhand der bestätigten Modulzustände geprüft. Ein Tag ohne
 Nutzermeldung hat zunächst keinen bestätigten Modulzustand.
 

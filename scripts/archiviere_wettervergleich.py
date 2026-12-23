@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / 'prognosen'
 LOCAL = ZoneInfo('Europe/Berlin')
 FIRST_DAY = date(2026, 11, 23)
-LAST_DAY = date(2026, 12, 13)
+ARCHIVE_REVISION = "continuous-v1"
 MODELS = {'mosmix': 'DWD MOSMIX-L', 'icon': 'DWD ICON-D2 Native', 'ifs': 'ECMWF IFS HRES',
           'best-match': 'Open-Meteo Best Match'}
 API_MODELS = {'icon': 'dwd_icon_d2_native', 'ifs': 'ecmwf_ifs'}
@@ -51,7 +51,7 @@ def parse_timestamp(text):
 def forecast_window(slot, now):
     capture_day = now.date()
     target_day = capture_day + timedelta(days=slot == '18')
-    if not FIRST_DAY <= target_day <= LAST_DAY:
+    if target_day < FIRST_DAY:
         return None
     if not int(slot) <= now.hour < int(slot) + 2:
         raise ValueError(f'Kein gültiger {slot}-Uhr-Abruf: {now.isoformat()}')
@@ -224,7 +224,7 @@ def forecast_indicators(weather):
 def run_comparison(slot, now, output=None):
     interval = forecast_window(slot, now)
     if interval is None:
-        print('Kein Zieltag im beauftragten Dreiwochenzeitraum.')
+        print('Zieltag liegt vor Beginn des Vergleichsarchivs.')
         return None
     capture_day, target_day = interval
     path = output or DATA / capture_day.isoformat() / f'wettervergleich-{slot}.json'
@@ -286,7 +286,7 @@ def run_comparison(slot, now, output=None):
         forecasts[model].update(result)
         print(f'{target_day} · {slot} · {MODELS[model]}: {result["powerKWh"]:.3f} kWh')
     save_json(path, {
-        'schema': 1, 'captureDay': capture_day.isoformat(), 'targetDay': target_day.isoformat(),
+        'schema': 1, 'archiveRevision': ARCHIVE_REVISION, 'captureDay': capture_day.isoformat(), 'targetDay': target_day.isoformat(),
         'slot': slot, 'capturedAtUtc': now.astimezone(timezone.utc).isoformat(),
         'timezone': str(LOCAL), **calculation, 'models': forecasts, 'snowForecast': snow,
     })

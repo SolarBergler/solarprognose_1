@@ -36,7 +36,9 @@ class WeatherComparisonTests(unittest.TestCase):
         self.assertIsNone(archive.forecast_window('06', self.now.replace(hour=6)))
         with self.assertRaises(ValueError):
             archive.forecast_window('18', self.now.replace(hour=20))
-        self.assertIsNone(archive.forecast_window('18', self.now.replace(month=12, day=13)))
+        self.assertEqual(archive.forecast_window('18', self.now.replace(month=12, day=13))[1].isoformat(), '2026-12-14')
+        self.assertEqual(archive.forecast_window('06', datetime.fromisoformat('2027-07-01T06:02:00+02:00'))[1].isoformat(), '2027-07-01')
+        self.assertEqual(archive.forecast_window('18', datetime.fromisoformat('2028-12-31T18:01:00+01:00'))[1].isoformat(), '2029-01-01')
 
     def test_best_match_retries_tls_timeout_with_same_url_and_valid_weather(self):
         weather = self.weather(130)
@@ -140,7 +142,10 @@ class WeatherComparisonTests(unittest.TestCase):
             data = comparison.summarize({'dailyEnergy': [
                 {'day': self.day.isoformat(), 'energyKWh': energies[2], 'status': 'reported'},
                 {'day': '2026-11-24', 'energyKWh': 0, 'status': 'reported'}
-            ]}, root)
+            ], 'plantObservations': [
+                {'day': self.day.isoformat(), 'condition': 'no_snow_on_modules'},
+                {'day': '2026-11-24', 'condition': 'no_snow_on_modules'}
+            ]}, root, through=self.day + timedelta(days=1))
             self.assertEqual(data['06']['actualDays'], 2)
             self.assertIsNone(data['06']['scores']['all']['mosmix'])
             self.assertEqual(data['18']['commonDays'], [self.day.isoformat()])
@@ -148,6 +153,8 @@ class WeatherComparisonTests(unittest.TestCase):
             self.assertEqual(len(scores), 15)
             self.assertEqual(scores['mosmix']['days'], 1)
             self.assertEqual(scores['best-match']['MAE'], 0)
+            self.assertEqual(scores['best-match']['WAPE'], 0)
+            self.assertEqual(scores['best-match']['cumulativeErrorKWh'], 0)
             self.assertAlmostEqual(scores['mean:mosmix+best-match']['MAE'], (energies[2] - energies[0]) / 2)
             self.assertEqual(data['18']['dailyValues'][0]['nearestSingleModels'], ['best-match'])
             self.assertEqual(data['18']['dailyValues'][1]['nearestSingleModels'], ['mosmix'])
@@ -163,7 +170,8 @@ class WeatherComparisonTests(unittest.TestCase):
         def read(day, *_):
             return record if day in (self.day, self.day + timedelta(days=1)) else None
         with patch.object(comparison, 'read_archive', side_effect=read):
-            data = comparison.summarize({'dailyEnergy': [actual], 'plantObservations': [snow_observation]})
+            data = comparison.summarize({'dailyEnergy': [actual], 'plantObservations': [snow_observation]},
+                                        through=self.day + timedelta(days=1))
         report = data['18']
         self.assertEqual(report['commonDays'], [])
         self.assertEqual(report['dailyValues'][0]['absoluteErrors']['icon'], 14 - .616)
@@ -171,6 +179,24 @@ class WeatherComparisonTests(unittest.TestCase):
         self.assertEqual(report['snowCheck']['hit'], ['2026-11-23'])
         self.assertEqual(report['snowCheck']['warningWithoutObservation'], ['2026-11-24'])
         self.assertEqual(report['snowCheck']['falseAlarm'], [])
+
+    def test_unknown_and_provisional_days_excluded_from_comparison(self):
+        day2 = self.day + timedelta(days=1)
+        record = {
+            'capturedAtUtc': self.now.isoformat(), 'physicalHash': 'fixture',
+            'models': {key: {'status': 'ok', 'powerKWh': 14, 'indicators': {
+                'meanCloudCoverPct': 90, 'horizontalBeamShare': .1}} for key in archive.MODELS},
+        }
+        ledger = {'dailyEnergy': [
+            {'day': self.day.isoformat(), 'energyKWh': 10, 'status': 'reported'},
+            {'day': day2.isoformat(), 'energyKWh': 12, 'status': 'intraday_provisional'}],
+            'plantObservations': [{'day': day2.isoformat(), 'condition': 'no_snow_on_modules'}]}
+        with patch.object(comparison, 'read_archive', return_value=record):
+            data = comparison.summarize(ledger, through=day2)['18']
+        self.assertEqual(data['actualDays'], 2)
+        self.assertEqual(data['commonDays'], [])
+        self.assertIsNone(data['scores']['all']['mosmix'])
+        self.assertEqual(data['dailyValues'][0]['nearestSingleModels'], [])
 
     def test_overnight_snow_persists_until_thaw_and_can_carry_to_next_day(self):
         location = {'latitude': 47.7, 'longitude': 11.88}

@@ -15,8 +15,8 @@
   const clock = new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', timeStyle: 'short' });
   const previous = value => new Date(Date.parse(value + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
   day.min = '2026-11-23';
-  day.max = '2026-12-13';
   const today = berlin.format(new Date());
+  day.max = new Date(Date.parse(today + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
   day.value = today < day.min ? day.min : today > day.max ? day.max : today;
   let generation = 0;
 
