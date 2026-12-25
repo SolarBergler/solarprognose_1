@@ -70,6 +70,11 @@ class QualityTests(unittest.TestCase):
             r=q.check_slot(self.archive,day,SLOT)
             self.assertTrue(r['ok'],r['issues'])
 
+    def test_shadow_failure_is_visible_for_new_archive_revision(self):
+        a,b=fixtures();a['archiveRevision']='continuous-v3-snow-shadow'
+        self.save(a,b)
+        self.assertIn('snow_shadow',[x['code'] for x in q.check_slot(self.archive,DAY,SLOT)['issues']])
+
     def test_good_workflow_cannot_hide_missing_record(self):
         a,b=fixtures();self.save(a,None)
         runs=[{'event':'schedule','created_at':a['capturedAtUtc'],'status':'completed','conclusion':'success'}]

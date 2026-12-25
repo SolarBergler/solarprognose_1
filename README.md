@@ -82,6 +82,34 @@ Rangliste der Wetterquellen verwendet nur ausdrücklich schneefreie Tage mit nic
 je Abrufzeit anhand der bestätigten Modulzustände geprüft. Ein Tag ohne
 Nutzermeldung hat zunächst keinen bestätigten Modulzustand.
 
+#### PV-004: Dachfeldbezogener Schnee-Schattenvergleich
+
+Ab Archivrevision `continuous-v3-snow-shadow` enthält jeder neue Slot zusätzlich
+`snowShadow` (`schnee-v2-shadow-1`). Er ist unabhängig von der Referenz
+`snowForecast` und verändert weder die PV-Kurven noch den Tagesertrag.
+Vorabend und Morgen führen getrennte, versionierte Zustände pro konfiguriertem
+Dachfeld bis zum nächsten 13-Uhr-Übertrag. Eine fehlende Archivdatei wird nur
+überbrückt, wenn die ursprünglichen Wetterstunden lückenlos vorliegen; sonst
+bleibt der vorherige Zustand unbekannt. Die Ausgaben umfassen 00–18 Uhr Ortszeit.
+Eine Null des Index bedeutet ausdrücklich **keine nachgewiesene Schneefreiheit**.
+
+Zwei ungeeichte Szenarien reduzieren den Schneeindex stetig anhand positiver
+Temperaturstunden, Globalstrahlung, flüssigem Niederschlag und der Neigung.
+Die Neigung wirkt auf ein vereinfachtes Abgleitpotenzial; getrennte Prozesse
+für Abrutschen und Abschmelzen sind noch nicht kalibriert. Die Parameter sind
+Versuchsannahmen, keine gemessenen Dachschneehöhen oder Wahrscheinlichkeiten.
+Regen und Schauer stammen nach Möglichkeit aus demselben ICON-D2-Lauf wie
+die Referenz. Fehlende Werte bleiben null im JSON (unbekannt, nicht 0 mm);
+die betroffenen Szenarien sind nur unter der Annahme ohne Regen interpretierbar.
+Die Qualitätskontrolle meldet solche Lücken ausdrücklich.
+
+Teilbedeckung einzelner Modulreihen ist ohne Beobachtung und elektrische
+Topologie nicht zuverlässig quantifizierbar. Der Schattenvergleich gibt
+daher keine Flächenanteile oder Leistungsverluste aus. Die privaten
+Beobachtungen werden getrennt und nur für den Vergleich verwendet.
+Eine produktive Schneekorrektur setzt eine unabhängige Validierung an
+weiteren Schneeereignissen und schneefreien Kontrollen voraus.
+
 ## Modulwirkungsgrad bei geringer Einstrahlung (V12.9.13)
 
 Anlage Schliersee, Konfigurationsrevision 11. Der Rechenkern berücksichtigt

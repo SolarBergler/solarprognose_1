@@ -14,6 +14,7 @@ from dwd_mosmix import sun_altitude
 LOCAL = ZoneInfo('Europe/Berlin')
 RULE_ID = 'schnee-v1'
 FIELDS = ('snowfall', 'temperature_2m', 'shortwave_radiation')
+OPTIONAL_FIELDS = ('rain', 'showers')
 THRESHOLDS = {
     'freshSnowCm': 1.0,
     'maxSnowfallAirC': 1.0,
@@ -25,25 +26,40 @@ THRESHOLDS = {
 
 
 def fetch_icon_run(issued, location):
-    query = urlencode({
-        'latitude': location['latitude'], 'longitude': location['longitude'],
-        'models': 'dwd_icon_d2_native', 'run': issued.strftime('%Y-%m-%dT%H:%M'),
-        'hourly': ','.join(FIELDS), 'forecast_hours': 48, 'timeformat': 'unixtime',
-        'timezone': str(LOCAL),
-    })
-    url = 'https://single-runs-api.open-meteo.com/v1/forecast?' + query
-    with urlopen(url, timeout=10) as response:
-        body = response.read(120_001)
-    if len(body) > 120_000:
-        raise ValueError('Schneedaten überschreiten das Antwortlimit')
-    document = json.loads(body)
+    def request(fields):
+        query = urlencode({
+            'latitude': location['latitude'], 'longitude': location['longitude'],
+            'models': 'dwd_icon_d2_native', 'run': issued.strftime('%Y-%m-%dT%H:%M'),
+            'hourly': ','.join(fields), 'forecast_hours': 48, 'timeformat': 'unixtime',
+            'timezone': str(LOCAL),
+        })
+        url = 'https://single-runs-api.open-meteo.com/v1/forecast?' + query
+        with urlopen(url, timeout=10) as response:
+            body = response.read(120_001)
+        if len(body) > 120_000:
+            raise ValueError('Schneedaten überschreiten das Antwortlimit')
+        return url, body, json.loads(body)
+
+    try:
+        url, body, document = request((*FIELDS, *OPTIONAL_FIELDS))
+    except (OSError, ValueError):
+        # Rain must not become a prerequisite for the existing reference rule.
+        url, body, document = request(FIELDS)
     if tuple(document['hourly_units'][key] for key in FIELDS) != ('cm', '°C', 'W/m²'):
         raise ValueError('Schneedaten haben unerwartete Einheiten')
     hourly = document['hourly']
     rows = list(zip(*(hourly[key] for key in ('time', *FIELDS)), strict=True))
     if any(a[0] >= b[0] for a, b in zip(rows, rows[1:])):
         raise ValueError('Schneestunden liegen nicht in zeitlicher Reihenfolge')
+    liquid = {}
+    if all(document['hourly_units'].get(k) == 'mm' for k in OPTIONAL_FIELDS):
+        arrays = [hourly.get(k, []) for k in OPTIONAL_FIELDS]
+        if all(isinstance(a, list) and len(a) == len(rows) for a in arrays):
+            for t, rain, showers in zip(hourly['time'], *arrays):
+                if all(type(v) in (int, float) and math.isfinite(v) and v >= 0 for v in (rain, showers)):
+                    liquid[t] = rain + showers
     return dict(
+        liquid=liquid,
         issuedAtUtc=issued.isoformat(), retrievedAtUtc=datetime.now(timezone.utc).isoformat(),
         responseSha256=sha256(body).hexdigest(), sourceUrl=url, rows={r[0]: r[1:] for r in rows},
     )
@@ -75,6 +91,7 @@ def estimate_snow(target_day, slot, location, previous=None):
     next_state = None
     windows = []
     inputs = []
+    liquid_inputs = []
     accumulated = carry['coldSnowCm'] if has_history else 0.0
     clear_hours = carry['thawHours'] if has_history else 0
     for t in range(start, finish + 1, 3600):
@@ -98,6 +115,7 @@ def estimate_snow(target_day, slot, location, previous=None):
         if t == next_handoff:
             next_state = {'hourEndUtc': t, 'coldSnowCm': accumulated, 'thawHours': clear_hours}
         inputs.append([t, snow_cm, air_c, ghi, run['issuedAtUtc']])
+        liquid_inputs.append([t, run.get('liquid', {}).get(t)])
         if not covered or datetime.fromtimestamp(t - 1, LOCAL).date() != target_day:
             continue
         lit = [m for m in range(t - 3600, t, 300)
@@ -114,5 +132,6 @@ def estimate_snow(target_day, slot, location, previous=None):
         'expectedSnowOnModules': bool(windows), 'nearZeroWindows': windows,
         'carryState': next_state,
         'inputs': {'columns': ['hourEndUtc', 'snowfallCm', 'airC', 'ghiWm2', 'issuedAtUtc'], 'rows': inputs},
-        'sourceRuns': [{k: v for k, v in run.items() if k != 'rows'} for run in forecasts.values()],
+        'weatherExtras': {'columns': ['hourEndUtc', 'liquidPrecipitationMm'], 'rows': liquid_inputs},
+        'sourceRuns': [{k: v for k, v in run.items() if k not in ('rows', 'liquid')} for run in forecasts.values()],
     }

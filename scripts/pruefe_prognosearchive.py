@@ -221,6 +221,35 @@ def check_slot(archive, capture_day, slot, runs=None):
         infos['snow']={'status':snow.get('status','missing'),'rule':snow.get('rule')}
         if snow.get('status') != 'ok' or not isinstance(snow.get('expectedSnowOnModules'),bool):
             problem('snow', 'snow forecast missing or unavailable')
+        if comp.get('archiveRevision') == 'continuous-v3-snow-shadow' or 'snowShadow' in comp:
+            shadow = comp.get('snowShadow') or {}
+            try:
+                if shadow.get('status') != 'ok' or shadow.get('rule') != 'schnee-v2-shadow-1':
+                    raise ValueError('snow shadow missing or unavailable')
+                if shadow.get('slot') != slot or shadow.get('targetDay') != target.isoformat():
+                    raise ValueError('incorrect snow shadow slot or target')
+                fields = shadow['fields']
+                if not fields or set(fields) != set(shadow['carryState']['fields']):
+                    raise ValueError('incomplete snow shadow fields')
+                start, _ = day_bounds(target)
+                finish = int(datetime.combine(target,time(18),LOCAL).timestamp())
+                for field in fields.values():
+                    rows = field['rows']
+                    if [r[0] for r in rows] != list(range(start+3600,finish+1,3600)):
+                        raise ValueError('incomplete snow shadow hourly series')
+                    if any(len(r)!=4 or not all(finite_number(v) for v in r[1:3])
+                           or not 0 <= r[1] <= r[2] or r[3] not in
+                           ('snow_in_both_scenarios','snow_in_slow_scenario','no_tracked_snow') for r in rows):
+                        raise ValueError('invalid snow shadow scenario')
+                rain = shadow['rainCoverage']
+                infos['snow']['shadow'] = {'status':'ok','rule':shadow['rule'],
+                     'missingRainHours':rain['missingHours'],'carriedPrevious':shadow['carriedPrevious']}
+                if rain['missingHours']:
+                    problem('snow_shadow_rain', 'liquid precipitation unavailable for some hours; dry-conditional scenarios only')
+            except (ValueError,TypeError,KeyError,AttributeError,IndexError) as exc:
+                infos['snow']['shadow'] = {'status':'unavailable_or_invalid'}
+                problem('snow_shadow',exc)
+
     else:
         infos['models']={key:{'status':'missing'} for key in MODELS}
     try:

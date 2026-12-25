@@ -42,7 +42,7 @@ class WeatherComparisonTests(unittest.TestCase):
 
     def test_best_match_retries_tls_timeout_with_same_url_and_valid_weather(self):
         weather = self.weather(130)
-        location = {'latitude': 47.7, 'longitude': 11.88}
+        location = {'latitude': 50, 'longitude': 10}
         payload = json.dumps(weather).encode()
         with (patch.object(archive, 'urlopen', side_effect=[
                 URLError(TimeoutError('TLS handshake timed out')), BytesIO(payload)]) as fetch,
@@ -59,7 +59,7 @@ class WeatherComparisonTests(unittest.TestCase):
         sleep.assert_called_once_with(2)
 
     def test_best_match_retries_are_bounded_and_do_not_retry_other_models(self):
-        location = {'latitude': 47.7, 'longitude': 11.88}
+        location = {'latitude': 50, 'longitude': 10}
         error = URLError(TimeoutError('TLS handshake timed out'))
         for model, attempts in [('best-match', 3), ('icon', 1)]:
             with self.subTest(model=model):
@@ -71,7 +71,7 @@ class WeatherComparisonTests(unittest.TestCase):
                 self.assertEqual(sleep.call_count, attempts - 1)
 
     def test_best_match_honors_short_retry_after_and_preserves_permanent_errors(self):
-        location = {'latitude': 47.7, 'longitude': 11.88}
+        location = {'latitude': 50, 'longitude': 10}
         for status, retry_after, attempts in [(503, '6', 2), (429, '300', 1), (400, None, 1)]:
             with self.subTest(status=status):
                 headers = {'Retry-After': retry_after} if retry_after else {}
@@ -126,6 +126,7 @@ class WeatherComparisonTests(unittest.TestCase):
             doc = json.loads(before)
             self.assertEqual(doc['targetDay'], self.day.isoformat())
             self.assertEqual(doc['snowForecast']['status'], 'unavailable')
+            self.assertEqual(doc['snowShadow']['status'], 'unavailable')
             self.assertEqual(set(doc['models']), set(archive.MODELS))
             ordered = [doc['models'][key] for key in ('mosmix', 'icon', 'best-match', 'ifs')]
             self.assertEqual([item['status'] for item in ordered], ['ok'] * 4)
@@ -204,8 +205,28 @@ class WeatherComparisonTests(unittest.TestCase):
         self.assertIsNone(data['scores']['all']['mosmix'])
         self.assertEqual(data['dailyValues'][0]['nearestSingleModels'], [])
 
+    def test_shadow_archived_independently_on_success(self):
+        def source(value):
+            return {'issuedAtUtc':'2026-11-22T12:00:00+00:00','retrievedAtUtc':'2026-11-22T17:02:00+00:00',
+                    'responseSha256':'a'*64,'weather':self.weather(value)}
+        from test_schnee_shadow import weather
+        snow=weather(self.day,snow=15,temp=-2,rain=0)
+        snow['expectedSnowOnModules']=True
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'shadow.json'
+            with (patch.object(archive,'read_mosmix',return_value=source(80)),
+                  patch.object(archive,'download_model',return_value=source(100)),
+                  patch.object(archive,'estimate_snow',return_value=snow)):
+                archive.run_comparison('18',self.now,path)
+            doc=json.loads(path.read_bytes())
+            self.assertEqual(doc['snowForecast'],snow)
+            self.assertEqual(doc['snowShadow']['status'],'ok')
+            self.assertEqual(doc['snowShadow']['targetDay'],self.day.isoformat())
+            self.assertEqual(len(doc['snowShadow']['fields']),7)
+            self.assertTrue(all(v['status']=='ok' for v in doc['models'].values()))
+
     def test_overnight_snow_persists_until_thaw_and_can_carry_to_next_day(self):
-        location = {'latitude': 47.7, 'longitude': 11.88}
+        location = {'latitude': 50, 'longitude': 10}
         snow_end = int(datetime.combine(self.day, time(1), archive.LOCAL).timestamp())
         warm_start = int(datetime.combine(self.day, time(12), archive.LOCAL).timestamp())
 

@@ -20,12 +20,13 @@ from zoneinfo import ZoneInfo
 
 from dwd_mosmix import sun_altitude
 from schneeprognose import RULE_ID, estimate_snow
+from schnee_shadow import RULE_ID as SHADOW_RULE_ID, estimate_shadow
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / 'prognosen'
 LOCAL = ZoneInfo('Europe/Berlin')
 FIRST_DAY = date(2026, 11, 23)
-ARCHIVE_REVISION = "continuous-v2"
+ARCHIVE_REVISION = "continuous-v3-snow-shadow"
 MODELS = {'mosmix': 'DWD MOSMIX-L', 'icon': 'DWD ICON-D2 Native', 'ifs': 'ECMWF IFS HRES',
           'best-match': 'Open-Meteo Best Match'}
 API_MODELS = {'icon': 'dwd_icon_d2_native', 'ifs': 'ecmwf_ifs'}
@@ -236,8 +237,19 @@ def run_comparison(slot, now, output=None):
     def load_snow():
         yesterday = capture_day - timedelta(days=1)
         prior_path = DATA / yesterday.isoformat() / path.name
-        prior = read_json(prior_path).get('snowForecast') if output is None and prior_path.exists() else None
-        return estimate_snow(target_day, slot, config['location'], prior)
+        prior = read_json(prior_path) if output is None and prior_path.exists() else {}
+        snow = estimate_snow(target_day, slot, config['location'], prior.get('snowForecast'))
+        try:
+            previous_shadow = prior.get('snowShadow')
+            if output is None and (previous_shadow or {}).get('status') != 'ok':
+                older = DATA / (yesterday - timedelta(days=1)).isoformat() / path.name
+                if older.exists():
+                    previous_shadow = read_json(older).get('snowShadow')
+            shadow = estimate_shadow(target_day, slot, config, snow, previous_shadow)
+        except Exception as exc:
+            print(f'::warning title=PV-Schneeschatten:: {exc}')
+            shadow = {'status': 'unavailable', 'rule': SHADOW_RULE_ID, 'reason': str(exc)}
+        return snow, shadow
 
     def load(model):
         try:
@@ -261,10 +273,11 @@ def run_comparison(slot, now, output=None):
         snow_job = pool.submit(load_snow)
         forecasts = dict(pool.map(load, MODELS))
         try:
-            snow = snow_job.result()
+            snow, shadow = snow_job.result()
         except Exception as exc:
             print(f'::warning title=PV-Schneeprognose:: {exc}')
             snow = {'status': 'unavailable', 'rule': RULE_ID, 'reason': str(exc)}
+            shadow = {'status': 'unavailable', 'rule': SHADOW_RULE_ID, 'reason': 'Schneewetter nicht verfügbar'}
     inputs = {model: data['weather'] for model, data in forecasts.items() if data['status'] == 'ok'}
     process = subprocess.run(
         ['node', str(ROOT / 'scripts' / 'wettermodell_rechenkern.cjs')],
@@ -288,7 +301,7 @@ def run_comparison(slot, now, output=None):
     save_json(path, {
         'schema': 1, 'archiveRevision': ARCHIVE_REVISION, 'replayCommit': os.getenv('GITHUB_SHA'), 'captureDay': capture_day.isoformat(), 'targetDay': target_day.isoformat(),
         'slot': slot, 'capturedAtUtc': now.astimezone(timezone.utc).isoformat(),
-        'timezone': str(LOCAL), **calculation, 'models': forecasts, 'snowForecast': snow,
+        'timezone': str(LOCAL), **calculation, 'models': forecasts, 'snowForecast': snow, 'snowShadow': shadow,
     })
     print(f'VERGLEICH GESPEICHERT: {path}')
     return path

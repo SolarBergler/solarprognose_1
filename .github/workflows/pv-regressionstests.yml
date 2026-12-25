@@ -2,7 +2,7 @@ name: PV-Regressionstests
 
 on:
   push:
-    branches: [main, pv-002-quality]
+    branches: [main, pv-002-quality, pv-004-snow]
     paths:
       - 'scripts/**'
       - 'tests/**'
