@@ -1,0 +1,64 @@
+name: PV-Archiv Qualitätskontrolle
+
+on:
+  schedule:
+    - cron: '35 8 * * *'
+      timezone: 'Europe/Berlin'
+    - cron: '35 20 * * *'
+      timezone: 'Europe/Berlin'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: pv-archiv-qualitaetskontrolle
+  cancel-in-progress: false
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Prüfe unabhängige Archivläufe und Originaldateien
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p quality-report
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/pv-prognose-archiv.yml/runs?per_page=30" > quality-report/workflow-runs.json || true
+          python scripts/pruefe_prognosearchive.py --runs quality-report/workflow-runs.json --output quality-report/gap-report.json
+      - name: Ergebnis im Workflow anzeigen
+        if: always()
+        run: |
+          if [ -f quality-report/gap-report.json ]; then
+            python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          r=json.load(open('quality-report/gap-report.json'))
+          print("## PV-Archivprüfung")
+          print("| Zieltageslot | Ergebnis | Befunde |")
+          print("|---|---|---|")
+          for s in r['slots']:
+              errors=', '.join(i['code'] for i in s['issues']) or 'Vollständig'
+              print(f"| {s['targetDay']} / {s['slot']} | {'OK' if s['ok'] else 'FEHLER'} | {errors} |")
+          for err in r['issues']:
+              print(f"- {err['code']}: {err['detail']}")
+          PY
+          else
+            echo "## PV-Archivprüfung: Bericht fehlt" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - name: Maschinenlesbaren Prüfbericht sichern
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pv-archiv-qualitaetsbericht
+          path: quality-report/gap-report.json
+          if-no-files-found: error
+          retention-days: 90

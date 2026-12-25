@@ -1,0 +1,48 @@
+name: PV-Regressionstests
+
+on:
+  push:
+    branches: [main, pv-002-quality]
+    paths:
+      - 'scripts/**'
+      - 'tests/**'
+      - '.github/workflows/**'
+      - 'index.html'
+      - '*.js'
+      - 'anlagenkonfiguration.json'
+      - 'horizontprofil.json'
+      - 'nahverschattung.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Python- und Node-Tests
+        run: |
+          python -m pip install --disable-pip-version-check 'playwright==1.56.0' 'numpy==2.3.5' 'Pillow==13.0.0'
+          python -m unittest discover -s tests -p 'test_*.py'
+          node --test tests/*.test.cjs
+      - name: Chromium vorbereiten
+        run: |
+          for browser in google-chrome google-chrome-stable chromium chromium-browser; do
+            if command -v "$browser" >/dev/null 2>&1; then
+              echo "PW_CHROMIUM_PATH=$(command -v "$browser")" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done
+          python -m playwright install --with-deps chromium
+          echo "PW_CHROMIUM_PATH=$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')" >> "$GITHUB_ENV"
+      - name: Vollständigen Browser-Archivpfad offline testen
+        run: PYTHONPATH=tests python -c 'from test_central_browser import run_archive_regression; run_archive_regression()'

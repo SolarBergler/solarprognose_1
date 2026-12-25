@@ -8,13 +8,16 @@ import json
 import os
 import re
 import sys
+import subprocess
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 from weather_snapshot import build_snapshot
 from archiviere_wettervergleich import run_comparison
+from forecast_reference import build_reference
+from pruefe_prognosearchive import expected_grid
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / 'prognosen'
@@ -37,6 +40,8 @@ def save_json(path, value):
 def main():
     now = datetime.now(TZ)
     day = now.strftime('%Y-%m-%d')
+    expected_rows = len(expected_grid(now.date()))
+    minimum_rows = expected_rows - 8  # historical tolerance; quality checker validates the exact grid
     if EVENT == 'schedule':
         if CRON in ('0 6 1-7 11 *', '0 6 * * *'):
             slot, target = '06', 6
@@ -110,7 +115,7 @@ def main():
         else:
             page.goto(URL, wait_until='domcontentloaded', timeout=60000)
         try:
-            page.wait_for_function('''expectedHash => {
+            page.wait_for_function('''({expectedHash,expectedRows}) => {
               const a=window.SolarApp;
               const required=['getHorizon','getNearData','getArchive','archiveModelId',
                               'groupDays','getState','getWeatherResolution','getInverterConfiguration','getCentralConfiguration'];
@@ -121,9 +126,9 @@ def main():
                   !document.getElementById('status')?.textContent?.includes('Nahverschattung aktiv')) return false;
               const date=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
               const rec=a.getArchive()?.days?.[date];
-              return !!(rec && rec.model===a.archiveModelId() && rec.current?.length>=280 &&
-                        a.groupDays().some(d=>d.day===date && d.rows?.length>=280));
-            }''', arg=expected_configuration_hash, timeout=120000)
+              return !!(rec && rec.model===a.archiveModelId() && rec.current?.length>=expectedRows &&
+                        a.groupDays().some(d=>d.day===date && d.rows?.length>=expectedRows));
+            }''', arg={'expectedHash':expected_configuration_hash,'expectedRows':minimum_rows}, timeout=120000)
         except PlaywrightTimeoutError as ex:
             try:
                 path = ROOT / 'pv_archiv_fehler.png'
@@ -142,7 +147,7 @@ def main():
             print('Fehlgeschlagene Netzwerkanfragen:', failed_requests[-10:])
             raise RuntimeError('V12 konnte keine gültige Live-Prognose mit 720-Punkte-Berg- und DOM20-Nahprofil bereitstellen.') from ex
 
-        result = page.evaluate(r'''() => {
+        result = page.evaluate(r'''referenceDay => {
           const app=window.SolarApp;
           const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
           const day=app.groupDays().find(d=>d.day===today);
@@ -179,15 +184,16 @@ def main():
             browserArchive:archive,
             sourceWeatherData:app.getWeatherData?.() || null,
             forecastWeatherInput:app.getForecastWeatherSnapshot?.() || app.getWeatherData?.() || null,
+            rawReference:{targetDay:referenceDay,rows:app.getCalculated().filter(row=>row.day===referenceDay).map(row=>[row.ts,row.power])},
           };
-        }''')
+        }''', (now.date()+timedelta(days=slot=='18')).isoformat())
         browser.close()
 
     if result['day'] != day:
         raise RuntimeError(f'Lokales Datum {day} != Prognosedatum {result["day"]}')
     if result['horizonPoints'] != 720 or not result['nearProfileId'] or not result['status'] or 'Nahverschattung aktiv' not in result['status']:
         raise RuntimeError('Kein aktives Geländeprofil. Zahlen werden nicht archiviert.')
-    if len(result['progressiveCurrent']) < 280 or len(result['original']['values']) < 280:
+    if len(result['progressiveCurrent']) < minimum_rows or len(result['original']['values']) < minimum_rows:
         raise RuntimeError('Unvollständige Fünf-Minuten-Prognose.')
     if result['inverterConfiguration'].get('model') != 'v12.7-ac-limit-1':
         raise RuntimeError('Wechselrichter-Modellkennung fehlt; keine eindeutige Zuordnung zum Anlagenmodell.')
@@ -246,6 +252,15 @@ def main():
     else:
         result['forecastWeatherSnapshotStatus'] = 'unavailable'
         print('WARNUNG: Wetter-Eingangsdaten für diesen Archivlauf nicht vollständig verfügbar.')
+
+    raw_reference = result.pop('rawReference', {})
+    if slot in ('06','18'):
+        try:
+            result['benchmarkReference'] = build_reference(result, raw_reference, slot, os.getenv('GITHUB_SHA'))
+        except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as exc:
+            # Diagnostics must not delete or prevent the existing production archive.
+            result['benchmarkReference'] = {'schema':1,'status':'unavailable','reason':type(exc).__name__ + ': ' + str(exc)[:300]}
+            print('::warning title=PV-Referenz nicht zertifiziert::', result['benchmarkReference']['reason'])
 
     browser_archive = result.pop('browserArchive')
     for record in browser_archive.get('days', {}).values():

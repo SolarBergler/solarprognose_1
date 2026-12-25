@@ -1,5 +1,47 @@
 # Solarprognose
 
+## PV-002 – Qualitätsdiagnostik und unverfälschte Referenz
+* Ab 25.12.2026 (erster neuer Vorabendlauf) ergänzt `benchmarkReference`
+  das unveränderte reguläre Browserarchiv. Zieltag bei Slot 18 ist der
+  Folgetag, bei Slot 06 der Erfassungstag. Die Kurve kommt aus den frisch
+  berechneten, **nicht** fortgeschriebenen Rohwerten des Browsers. Der
+  Node-Replay desselben Wetterinputs muss dieselbe Kurve bis 1e-7 kW
+  reproduzieren. Commit, Konfigurations-/Physikhash, Wetterhash, Zeitstempel
+  und Zieltag sind archiviert. Fehlschläge werden ausdrücklich als
+  unavailable gespeichert, nicht als alte oder erfundene Originale.
+* Der separate GitHub-Workflow **PV-Archiv Qualitätskontrolle** prüft
+  täglich 08:35 und 20:35 Uhr Europe/Berlin die letzten beiden fälligen
+  Originalslots einschließlich Modell-/Schneestatus, Zeitfenster,
+  23/24/25-Stunden-Raster, Integrale, Hashes, Referenz und Status des
+  ursprünglichen Archivworkflows. Fehlt etwas, ist der Kontrolllauf rot;
+  Originaldateien bleiben unverändert. `gap-report.json` als Actions-
+  Artefakt (90 Tage) und Job Summary zeigen den Befund. Keine Istwerte,
+  privaten Kiosk-Zugänge oder Messdaten werden auf GitHub gespeichert.
+* Privater Kiosk-Import: `python scripts/sichere_solaredge_kiosk.py --ledger
+  <privater-pfad> --output <neue-private-datei>` verwendet ausschließlich
+  die bereits im privaten Ledger freigegebenen HTTPS-Endpunkte und den
+  vorhandenen Header, prüft die Anlagenidentität und sichert Rohantworten.
+  Er wahrt alte Werte, Nullwerte, Revisionen und bestätigt keine
+  Endgültigkeit. Der Aufrufer speichert die Ausgabe mit Library-
+  Versionsschutz; Exitcode 2 bedeutet Teilresultat, nicht vollständigen
+  Erfolg. Keine Zugangsdaten als CLI-Parameter oder in Logausgaben.
+* Der Vergleich `scripts/vergleiche_wettermodelle.py` verwendet ausdrücklich
+  ganztägig schneefreie Beobachtungen
+  (`condition=no_snow_on_modules`, `coverage=full_day`).
+  Punktbeobachtungen, Konflikte, provisorische/ungültige Istwerte und Lücken
+  gehen nicht in die Rangliste ein. Versionen werden getrennt; die
+  Produktionsreferenz wird auf denselben Tagen wie die vier Modelle
+  zusätzlich separat ausgewertet. Alte 18-Uhr-Vorabendkurven sind nur bei
+  eindeutigem Original-Zeitstempel und unveränderter Identität separat
+  auswertbar; alte progressive Morgenkurven nicht als reine Morgenläufe.
+  15-min-Kiosk-Leistungswerte werden zunächst roh erfasst: erst nach
+  geklärter Messintervallsemantik ist ein belastbarer Zeitreihenfehler
+  zulässig. Keine Optimierer- oder WR-Messwerte werden erfunden.
+* `scripts/validiere_ac.py` bleibt ein historischer Prüfer der
+  **progressiven** Kurven am jeweiligen Erfassungstag. Sein 18-Uhr-Slot
+  ist keine Folgetagsprognose. Für neue Qualitätsranglisten ausschließlich
+  die differenzierte Vergleichsauswertung verwenden.
+
 ## Dauerhafter Wettermodellvergleich (ab 23.11.2026; Wiederaufnahme 24.12.2026)
 
 Der vorhandene Archivlauf berechnet DWD MOSMIX-L, DWD ICON-D2 Native,

@@ -110,9 +110,20 @@ def run_archive_regression():
     html=html.replace('<script src="./near-area.js?v=12.9.11"></script>','<script>'+(ROOT/'near-area.js').read_text()+'</script>')
     # localhost ist ein Secure Context und bietet die echte WebCrypto-Prüfung auch ohne Internet.
     with tempfile.TemporaryDirectory() as tmp:
-        root=Path(tmp);(root/'scripts').mkdir();shutil.copy(ROOT/'scripts/archiviere_prognose.py',root/'scripts/archiviere_prognose.py');shutil.copy(ROOT/'scripts/weather_snapshot.py',root/'scripts/weather_snapshot.py')
-        shutil.copy(ROOT/'anlagenkonfiguration.json',root/'anlagenkonfiguration.json')
+        root=Path(tmp);(root/'scripts').mkdir()
+        for name in ('archiviere_prognose.py','weather_snapshot.py','archiviere_wettervergleich.py',
+                     'dwd_mosmix.py','schneeprognose.py','forecast_reference.py','pruefe_prognosearchive.py',
+                     'wettermodell_rechenkern.cjs'):
+            shutil.copy(ROOT/'scripts'/name,root/'scripts'/name)
+        for name in ('anlagenkonfiguration.json','horizontprofil.json','nahverschattung.json',
+                     'index.html','inverters.js','central-config.js','near-area.js',
+                     'remaining-forecast.js','wettervergleich.js'):
+            shutil.copy(ROOT/name,root/name)
         shutil.copytree(ROOT/'prognosen',root/'prognosen')
+        # Reserve one scheduled archive only in the isolated copy. The real originals
+        # and all other fixtures remain protected; no network model download in this test.
+        slot_file=root/'prognosen/2026-11-05/18.json'
+        slot_file.unlink(missing_ok=True)
         protected={p:p.read_bytes() for p in (root/'prognosen').rglob('*.json') if p.name not in ['letzter_wetterstand.json','browser_prognosezustand_v12_8.json']}
         (root/'fixture.html').write_text(html)
         runner='''import importlib.util,datetime,sys,os
@@ -122,6 +133,7 @@ class Clock(datetime.datetime):
     @classmethod
     def now(cls,tz=None):return datetime.datetime.fromtimestamp(1793901600,tz)
 m.datetime=Clock
+m.run_comparison=lambda *args:None
 if os.getenv('TEST_CENTRAL_MISMATCH'):
     from playwright.sync_api import Page
     original_wait=Page.wait_for_function
@@ -135,7 +147,7 @@ sys.exit(m.main())
             def log_message(self,*args):pass
         server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(QuietHandler,directory=str(root)))
         thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
-        env={**os.environ,'PV_SITE_URL':f'http://127.0.0.1:{server.server_port}/fixture.html','PW_CHROMIUM_PATH':CHROMIUM,'GITHUB_EVENT_NAME':'workflow_dispatch'}
+        env={**os.environ,'PV_SITE_URL':f'http://127.0.0.1:{server.server_port}/fixture.html','PW_CHROMIUM_PATH':CHROMIUM,'GITHUB_EVENT_NAME':'schedule','GITHUB_EVENT_SCHEDULE':'0 18 * * *','GITHUB_SHA':'b'*40}
         env.pop('PV_TEST_HTML_FILE',None)
         try:
             subprocess.run(['python','-u','-c',runner,str(root/'scripts/archiviere_prognose.py')],env=env,check=True,timeout=150)
@@ -150,6 +162,10 @@ sys.exit(m.main())
             assert d['forecastWeatherSnapshot']['modelHash']==d['modelHash']
             assert d['forecastWeatherSnapshot']['weather']['hourly']['time']
             assert d['forecastWeatherSnapshot']['source'] in ('open-meteo','dwd')
+            reference=d['benchmarkReference']
+            assert reference['status']=='ok',reference
+            assert reference['targetDay']=='2026-11-06' and reference['slot']=='18'
+            assert len(reference['rows'])==288 and reference['maxBrowserReplayDifferenceKW']<=1e-7
             assert d['centralConfiguration']['configuration']==resources['anlagenkonfiguration.json']
             assert (root/'prognosen/browser_prognosezustand_v12_8.json').is_file()
             # Ein neuer GitHub-Stand mit noch alter Pages-Datei darf keinen Snapshot erzeugen.

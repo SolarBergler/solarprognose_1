@@ -109,7 +109,7 @@ class WeatherComparisonTests(unittest.TestCase):
 
     def test_one_file_contains_independent_curves_and_retains_original(self):
         def source(value):
-            return {'issuedAtUtc': '2026-11-22T12:00:00+00:00', 'weather': self.weather(value)}
+            return {'issuedAtUtc': '2026-11-22T12:00:00+00:00', 'retrievedAtUtc':'2026-11-22T17:02:00+00:00', 'responseSha256':'a'*64, 'weather': self.weather(value)}
 
         cases = {'icon': 110, 'ifs': 140, 'best-match': 130}
         with tempfile.TemporaryDirectory() as tmp:
@@ -138,13 +138,19 @@ class WeatherComparisonTests(unittest.TestCase):
             partial = root / '2026-11-23' / path.name
             doc.update(targetDay='2026-11-24', captureDay='2026-11-23', capturedAtUtc='2026-11-23T17:02:00+00:00')
             doc['models']['best-match']['status'] = 'unavailable'
+            for model in doc['models'].values():
+                model['issuedAtUtc']='2026-11-23T12:00:00+00:00'
+                model['retrievedAtUtc']='2026-11-23T17:02:00+00:00'
+                for row in model['rows']: row[0]+=86400
+                for series in model['weather'].values():
+                    series['time']=[ts+86400 for ts in series['time']]
             archive.save_json(partial, doc)
             data = comparison.summarize({'dailyEnergy': [
                 {'day': self.day.isoformat(), 'energyKWh': energies[2], 'status': 'reported'},
                 {'day': '2026-11-24', 'energyKWh': 0, 'status': 'reported'}
             ], 'plantObservations': [
-                {'day': self.day.isoformat(), 'condition': 'no_snow_on_modules'},
-                {'day': '2026-11-24', 'condition': 'no_snow_on_modules'}
+                {'day': self.day.isoformat(), 'condition': 'no_snow_on_modules', 'coverage':'full_day'},
+                {'day': '2026-11-24', 'condition': 'no_snow_on_modules', 'coverage':'full_day'}
             ]}, root, through=self.day + timedelta(days=1))
             self.assertEqual(data['06']['actualDays'], 2)
             self.assertIsNone(data['06']['scores']['all']['mosmix'])
@@ -190,7 +196,7 @@ class WeatherComparisonTests(unittest.TestCase):
         ledger = {'dailyEnergy': [
             {'day': self.day.isoformat(), 'energyKWh': 10, 'status': 'reported'},
             {'day': day2.isoformat(), 'energyKWh': 12, 'status': 'intraday_provisional'}],
-            'plantObservations': [{'day': day2.isoformat(), 'condition': 'no_snow_on_modules'}]}
+            'plantObservations': [{'day': day2.isoformat(), 'condition': 'no_snow_on_modules', 'coverage':'full_day'}]}
         with patch.object(comparison, 'read_archive', return_value=record):
             data = comparison.summarize(ledger, through=day2)['18']
         self.assertEqual(data['actualDays'], 2)
