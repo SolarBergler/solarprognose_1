@@ -112,7 +112,7 @@ def run_archive_regression():
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp);(root/'scripts').mkdir()
         for name in ('archiviere_prognose.py','weather_snapshot.py','archiviere_wettervergleich.py',
-                     'dwd_mosmix.py','schneeprognose.py','forecast_reference.py','pruefe_prognosearchive.py',
+                     'dwd_mosmix.py','schneeprognose.py','schnee_shadow.py','forecast_reference.py','pruefe_prognosearchive.py',
                      'wettermodell_rechenkern.cjs'):
             shutil.copy(ROOT/'scripts'/name,root/'scripts'/name)
         for name in ('anlagenkonfiguration.json','horizontprofil.json','nahverschattung.json',
