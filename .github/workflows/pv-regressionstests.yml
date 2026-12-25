@@ -31,7 +31,7 @@ jobs:
           python-version: '3.12'
       - name: Python- und Node-Tests
         run: |
-          python -m pip install --disable-pip-version-check 'playwright==1.56.0'
+          python -m pip install --disable-pip-version-check 'playwright==1.56.0' 'numpy==2.3.5' 'Pillow==13.0.0'
           python -m unittest discover -s tests -p 'test_*.py'
           node --test tests/*.test.cjs
       - name: Chromium vorbereiten
