@@ -320,3 +320,65 @@ python tests/test_profile_publication.py
 ```
 
 Die Browsertests benötigen Python mit Playwright und verwenden vorhandenes Chromium (`PW_CHROMIUM_PATH`, ansonsten `/usr/bin/chromium`); sie installieren keinen Browser. GitHub-, Pages- und Wetterantworten werden isoliert simuliert. Geprüft werden unabhängige Browser, alte lokale Einstellungen, Offline-Betrieb, konkurrierende Veröffentlichungen, verzögertes Pages, gemeinsame Profilaktivierung, fehlende Schreibrechte, Geheimnisvermeidung, numerisch unveränderte Berechnung und die echte Archivierung in einem temporären Verzeichnis. Die Tests veröffentlichen keine Testanlagen auf GitHub.
+
+## PV-003 – Physikdiagnose im Shadow-Modus (kein Produktionsmodell)
+
+`node scripts/diag_physik.cjs < cases.json > private-result.json` rechnet die
+aktuell ausgecheckte, zentral verifizierte Physik mit unveränderten archivierten
+Wetterinputs nach. Eingabe: `{"cases":[{"id":"eindeutige-kennung","day":"YYYY-MM-DD","weather":{...}}]}`.
+Die optionalen `variants` beginnen mit `baseline` (Vorgabe: alle Varianten);
+`includeRows:false` reduziert die Ausgabe auf Tageskennzahlen.
+`referenceRows` kann die ungerundete, **nicht progressive** originale Kurve
+eines Wetterkandidaten enthalten. Dann muss sie bis 1e-7 kW reproduzierbar sein.
+Legacy-Originale mit Rundung oder fortgeschriebener Anzeige sind kein Ersatz.
+Zeitstempel sind Unix-Sekunden; die Tagesgrenzen sind Europe/Berlin (auch DST).
+Nur tatsächlich vollständig dunkle Intervalle dürfen fehlende Strahlungswerte
+durch physikalische Nullen ersetzen. Fehlende Tageslichtwerte stoppen den Replay.
+
+Der separate Node-Runner benutzt die Produktionsfunktionen, überprüft die
+Originalkonfiguration/-profile und testet die diagnostische Instrumentierung
+gegen den **uninstrumentierten** Rechenkern bin- und feldweise auf exakte
+Gleichheit. Eingriffspunkte müssen jeweils exakt einmal existieren, sonst bricht
+die Diagnose ab. Skript- und Physikidentität sowie der SHA-256 des unveränderten
+Wetterobjekts werden dokumentiert. Keine Änderung an index.html, Modelldaten,
+Produktionsarchiven oder dem automatischen Archivierungsworkflow.
+
+Vergleichsszenarien halten alle anderen Eingaben fest:
+- Alterung 0/0,5 % statt der angenommenen 1 %/Jahr.
+- Gelände ohne Nahverschattung; Nahprofil-Höhenwinkel +/−1° (reine Sensitivität).
+- DNI bzw. DHI isoliert auf null (keine physisch konsistenten Ersatzwetterdaten).
+- Hay-Davies-artige diffuse Strahlung mit geometrisch abgeschattetem
+  zirkumsolarem Anteil und konservativer 5°-Untergrenze der Projektionsformel.
+  Keine Horizontaufhellung; nicht als PVlib-Identitätsimplementierung behauptet.
+- WR3 idealisierte String-Spannungsgrenze: 24 Module in 3.1, 750 V, 80 V
+  Ausgangsgrenze je Optimierer. Nur eine Leistungsobergrenze: keine
+  Umwandlungsverluste, Mindestspannung, DC-Stromgrenze oder tatsächliche
+  Teilstring- bzw. MPPT-Regelung. Andere WR bleiben unverändert. Die Annahmen
+  sind projektspezifische Diagnoseszenarien, kein Auslegungsnachweis.
+- 15/30 statt 20 K Temperaturerhöhung bei 800 W/m² (kein gemessener
+  Temperatur-/Windansatz).
+
+Ergebnis pro Variante: Ertrag je Modulfeld/WR, Clipping, Spitzenleistung,
+fest definierte 50-W-Produktionszeitgrenzen, optional 5-Minutenwerte. Die
+Strahlungsdiagnose quantifiziert bei vorhandenen Intervallmitteln u.a. die vom
+astronomischen Horizont verworfene DHI und die ungefähre horizontale
+Strahlungsbilanz. Die Bilanz ist bei Durchschnittswerten keine exakte
+Messidentität (Produkt der Mittelwerte statt Mittelwert des Produkts).
+Alle Ergebnisse sind Nachrechnungen, **keine Originalprognosen** und keine
+Anweisung, Module/Optimierer oder die Installation zu verändern. Private
+Istwerte und Rohmessdaten verbleiben in der privaten Ertragsakte.
+
+Quellen für die Varianten:
+- Jordan/Kurtz, *Photovoltaic Degradation Rates – An Analytical Review*,
+  https://www.nrel.gov/docs/fy12osti/51664.pdf (Literaturwert, keine Standortmessung).
+- Hay-Davies-Diffusmodell, https://pvlib-python.readthedocs.io/en/stable/reference/generated/pvlib.irradiance.haydavies.html
+- SolarEdge, *Fixed String Voltage*, https://knowledge-center.solaredge.com/sites/kc/files/se_application_fixed_string_voltage.pdf
+- Regionaler Strahlungsvergleich als getrennte Wetterdiagnose:
+  https://open-meteo.com/en/docs/satellite-radiation-api und
+  https://opendata.dwd.de/climate_environment/CDC/observations_germany/climate/10_minutes/solar/
+
+Tests: `node --test tests/physik-shadow.test.cjs` (mathematische Grenzfälle,
+reale Rechenkern-Parität, Vollständigkeit, DST, Clipping, Feldsummen).
+Eine neue operative Variante benötigt unabhängig zeitlich getrennte
+Kalibrierung/Validierung, gleiches Wetter und gleiche Vergleichstage, WAPE und
+Zeitfehler; keine pauschale Korrektur aus einzelnen ausgewählten Zeitfenstern.
