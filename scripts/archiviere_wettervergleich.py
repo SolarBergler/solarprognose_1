@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / 'prognosen'
 LOCAL = ZoneInfo('Europe/Berlin')
 FIRST_DAY = date(2026, 11, 23)
-ARCHIVE_REVISION = "continuous-v1"
+ARCHIVE_REVISION = "continuous-v2"
 MODELS = {'mosmix': 'DWD MOSMIX-L', 'icon': 'DWD ICON-D2 Native', 'ifs': 'ECMWF IFS HRES',
           'best-match': 'Open-Meteo Best Match'}
 API_MODELS = {'icon': 'dwd_icon_d2_native', 'ifs': 'ecmwf_ifs'}
@@ -286,7 +286,7 @@ def run_comparison(slot, now, output=None):
         forecasts[model].update(result)
         print(f'{target_day} · {slot} · {MODELS[model]}: {result["powerKWh"]:.3f} kWh')
     save_json(path, {
-        'schema': 1, 'archiveRevision': ARCHIVE_REVISION, 'captureDay': capture_day.isoformat(), 'targetDay': target_day.isoformat(),
+        'schema': 1, 'archiveRevision': ARCHIVE_REVISION, 'replayCommit': os.getenv('GITHUB_SHA'), 'captureDay': capture_day.isoformat(), 'targetDay': target_day.isoformat(),
         'slot': slot, 'capturedAtUtc': now.astimezone(timezone.utc).isoformat(),
         'timezone': str(LOCAL), **calculation, 'models': forecasts, 'snowForecast': snow,
     })
